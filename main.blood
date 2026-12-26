@@ -1,0 +1,326 @@
+// Blood Emission — a read-only emitted-transaction observer
+// written in Blood, of the blood-grimoire house. One of the
+// Ledger-writing casts of Batch D.
+//
+// The law of this spell, stated in its own house: Emission
+// inspects the transactions a Hook emitted and returns their
+// facts in a stable shape. It reads emitted transactions from
+// transaction metadata: the EmittedTxn ledger entry type and
+// the EmitDetails field family, under the Xahau profile's
+// field shapes. The spell never signs. The spell never
+// submits. The spell makes no network request: its input is a
+// recorded tx response held in a file, and the independent
+// Python cross-check (emission.py) performs the live reads.
+//
+// Usage:
+//   blood_emission meta <tx-response.json>
+//        render every EmittedTxn entry in the metadata
+//   blood_emission tx <tx-response.json>
+//        render the response's own transaction, which must be
+//        an emitted transaction
+//
+// The shape discipline (the D.2 SH-16 record, applied): an
+// emitted transaction carries no signature. The pinned Xahau
+// definitions flag the EmittedTxn field isSigningField=true,
+// and the exclusion of emitted transactions from signing lives
+// at the prepare/decode layer — a prepared transaction may not
+// carry an EmittedTxn field at all. This spell honors the same
+// shape from the read side: a transaction renders as an
+// emission only when it carries an EmitDetails object and no
+// TxnSignature. A signed transaction presented as an emission
+// earns EMISSION_ERROR error=signature_present. A transaction
+// with no EmitDetails earns EMISSION_ERROR error=not_emitted.
+// The decoder path never demands a signature, and never
+// accepts one either.
+//
+// Scope, stated in the open: Q5 (pseudo-transaction decode
+// scope) stands OPEN for SOL. This spell's decode scope is the
+// EmittedTxn / metadata path only. It claims no full
+// pseudo-type transaction decode (Cron, EmitFailure, Entropy,
+// GenesisMint, UNLReport stand outside it). Amounts render in
+// their native drops string form; an emitted transaction
+// carrying an issued-currency amount object earns
+// bad_response rather than a partial render.
+//
+// Verdicts:
+//   EMISSION parent=<hash> index=<n> type=<t> account=<a>
+//        destination=<d> amount_drops=<amt> fee_drops=<f>
+//        emit_hook=<H> emit_nonce=<hex> emit_generation=<n>
+//        emit_burden=<b> emit_parent=<id> signature=absent
+//   EMISSION_TOTAL parent=<hash> emissions=<n>
+//   WITNESS node=https://xahau-test.net/ ledger_index=<n>
+//        validated=<b>
+//   EMISSION_ERROR error=<node error|bad_response|
+//        not_emitted|signature_present|too_large>  exit 1
+//        (too_large exits 2)
+//   EMISSION_ERROR usage                          exit 2
+//
+// Limits: one file per run, refused above 1,048,576 bytes
+// (the house ceiling). Capabilities: Fs read of the named
+// file and Stdio only.
+
+namespace blood_emission
+
+@derive(std.Json)
+struct EmitDetails {
+    EmitBurden: Option<str>,
+    EmitGeneration: Option<u64>,
+    EmitHookHash: Option<str>,
+    EmitNonce: Option<str>,
+    EmitParentTxnID: Option<str>,
+}
+
+@derive(std.Json)
+struct EmittedTx {
+    Account: Option<str>,
+    Amount: Option<str>,
+    Destination: Option<str>,
+    EmitDetails: Option<EmitDetails>,
+    Fee: Option<str>,
+    Sequence: Option<u64>,
+    SigningPubKey: Option<str>,
+    TransactionType: Option<str>,
+    TxnSignature: Option<str>,
+}
+
+@derive(std.Json)
+struct NodeFields {
+    EmittedTxn: Option<EmittedTx>,
+}
+
+@derive(std.Json)
+struct NodeBody {
+    FinalFields: Option<NodeFields>,
+    LedgerEntryType: Option<str>,
+    NewFields: Option<NodeFields>,
+}
+
+@derive(std.Json)
+struct AffectedNode {
+    CreatedNode: Option<NodeBody>,
+    DeletedNode: Option<NodeBody>,
+    ModifiedNode: Option<NodeBody>,
+}
+
+@derive(std.Json)
+struct Meta {
+    AffectedNodes: Option<Vec<AffectedNode>>,
+    TransactionResult: Option<str>,
+}
+
+@derive(std.Json)
+struct TxResult {
+    Account: Option<str>,
+    Amount: Option<str>,
+    Destination: Option<str>,
+    EmitDetails: Option<EmitDetails>,
+    Fee: Option<str>,
+    Sequence: Option<u64>,
+    SigningPubKey: Option<str>,
+    TransactionType: Option<str>,
+    TxnSignature: Option<str>,
+    error: Option<str>,
+    hash: Option<str>,
+    ledger_index: Option<u64>,
+    meta: Option<Meta>,
+    validated: Option<bool>,
+}
+
+@derive(std.Json)
+struct TxResponse {
+    result: TxResult,
+}
+
+pub fn decode_tx(text: str) -> TxResponse fails { std.json.Bad } {
+    std.json.decode<TxResponse>(text.trim())?
+}
+
+/// The SH-16 shape judgement: an emission carries EmitDetails
+/// and no TxnSignature. Returns "" when the shape holds, else
+/// the error word.
+pub fn emission_shape(tx: EmittedTx) -> str {
+    match tx.EmitDetails {
+        Option.None => return "not_emitted",
+        Option.Some(_) => {}
+    }
+    match tx.TxnSignature {
+        Option.Some(sig) => {
+            if sig.len() > 0 { return "signature_present" }
+        }
+        Option.None => {}
+    }
+    ""
+}
+
+priv fn render_emission(parent: str, index: u64, tx: EmittedTx) -> str {
+    let d = tx.EmitDetails ?? EmitDetails { EmitBurden: Option<str>.None, EmitGeneration: Option<u64>.None, EmitHookHash: Option<str>.None, EmitNonce: Option<str>.None, EmitParentTxnID: Option<str>.None }
+    let ttype = tx.TransactionType ?? "none"
+    let account = tx.Account ?? "none"
+    let dest = tx.Destination ?? "none"
+    let amount = tx.Amount ?? "none"
+    let fee = tx.Fee ?? "none"
+    let hook = d.EmitHookHash ?? "none"
+    let nonce = d.EmitNonce ?? "none"
+    let gen = d.EmitGeneration ?? 0
+    let burden = d.EmitBurden ?? "none"
+    let eparent = d.EmitParentTxnID ?? "none"
+    "EMISSION parent=${parent} index=${index} type=${ttype} account=${account} destination=${dest} amount_drops=${amount} fee_drops=${fee} emit_hook=${hook} emit_nonce=${nonce} emit_generation=${gen} emit_burden=${burden} emit_parent=${eparent} signature=absent"
+}
+
+pub fn render_meta(resp: TxResponse) -> (str, u8) {
+    let r = resp.result
+    match r.error {
+        Option.Some(e) => return ("EMISSION_ERROR error=${e}\n", 1),
+        Option.None => {}
+    }
+    let parent = r.hash ?? "none"
+    let lines: Vec<str> = []
+    let count: u64 = 0
+    match r.meta {
+        Option.Some(m) => {
+            let nodes = m.AffectedNodes ?? []
+            let idx: u64 = 0
+            for n in nodes {
+                let body: Option<NodeBody> = match n.CreatedNode {
+                    Option.Some(b) => Option<NodeBody>.Some(b.clone()),
+                    Option.None => match n.DeletedNode {
+                        Option.Some(b) => Option<NodeBody>.Some(b.clone()),
+                        Option.None => n.ModifiedNode,
+                    },
+                }
+                match body {
+                    Option.Some(b) => {
+                        if (b.LedgerEntryType ?? "") == "EmittedTxn" {
+                            let fields: Option<NodeFields> = match b.NewFields {
+                                Option.Some(f) => Option<NodeFields>.Some(f.clone()),
+                                Option.None => b.FinalFields,
+                            }
+                            match fields {
+                                Option.Some(f) => {
+                                    match f.EmittedTxn {
+                                        Option.Some(tx) => {
+                                            let shape = emission_shape(tx)
+                                            if shape.len() > 0 {
+                                                return ("EMISSION_ERROR error=${shape}\n", 1)
+                                            }
+                                            lines.push(render_emission(parent, idx, tx))
+                                            count = count + 1
+                                        }
+                                        Option.None => {}
+                                    }
+                                }
+                                Option.None => {}
+                            }
+                        }
+                    }
+                    Option.None => {}
+                }
+                idx = idx + 1
+            }
+        }
+        Option.None => {}
+    }
+    lines.push("EMISSION_TOTAL parent=${parent} emissions=${count}")
+    let ledger = r.ledger_index ?? 0
+    let validated = r.validated ?? false
+    lines.push("WITNESS node=https://xahau-test.net/ ledger_index=${ledger} validated=${validated}")
+    (join_lines(lines), 0)
+}
+
+pub fn render_tx(resp: TxResponse) -> (str, u8) {
+    let r = resp.result
+    match r.error {
+        Option.Some(e) => return ("EMISSION_ERROR error=${e}\n", 1),
+        Option.None => {}
+    }
+    let tx = EmittedTx {
+        Account: r.Account, Amount: r.Amount, Destination: r.Destination,
+        EmitDetails: r.EmitDetails, Fee: r.Fee, Sequence: r.Sequence,
+        SigningPubKey: r.SigningPubKey, TransactionType: r.TransactionType,
+        TxnSignature: r.TxnSignature,
+    }
+    let shape = emission_shape(tx)
+    if shape.len() > 0 {
+        return ("EMISSION_ERROR error=${shape}\n", 1)
+    }
+    let parent = r.hash ?? "none"
+    let lines: Vec<str> = []
+    lines.push(render_emission(parent, 0, tx))
+    lines.push("EMISSION_TOTAL parent=${parent} emissions=1")
+    let ledger = r.ledger_index ?? 0
+    let validated = r.validated ?? false
+    lines.push("WITNESS node=https://xahau-test.net/ ledger_index=${ledger} validated=${validated}")
+    (join_lines(lines), 0)
+}
+
+priv fn join_lines(lines: Vec<str>) -> str {
+    let out = ""
+    for l in lines {
+        out.push(l)
+        out.push("\n")
+    }
+    out
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 2 || (args[0] != "meta" && args[0] != "tx") {
+            std.sys.Stdio.write_out("EMISSION_ERROR usage\n")?
+            2
+        } else {
+            let text = std.sys.Fs.read_text(args[1])?
+            if text.len() > 1_048_576 {
+                std.sys.Stdio.write_out("EMISSION_ERROR error=too_large\n")?
+                2
+            } else {
+                let decoded: Option<TxResponse> = try {
+                    .Some(decode_tx(text)?)
+                } catch {
+                    std.json.Bad { .. } => .None,
+                }
+                match decoded {
+                    Option.None => {
+                        std.sys.Stdio.write_out("EMISSION_ERROR error=bad_response\n")?
+                        1
+                    }
+                    Option.Some(resp) => {
+                        let (out, code) = if args[0] == "meta" { render_meta(resp) } else { render_tx(resp) }
+                        std.sys.Stdio.write_out(out)?
+                        code
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Tests.
+// ---------------------------------------------------------------------
+
+test "the shape judgement demands EmitDetails and no signature" {
+    let bare = EmittedTx { Account: Option<str>.Some("rA"), Amount: Option<str>.None, Destination: Option<str>.None, EmitDetails: Option<EmitDetails>.None, Fee: Option<str>.None, Sequence: Option<u64>.None, SigningPubKey: Option<str>.None, TransactionType: Option<str>.Some("Payment"), TxnSignature: Option<str>.None }
+    assert emission_shape(bare) == "not_emitted"
+    let det = EmitDetails { EmitBurden: Option<str>.Some("2"), EmitGeneration: Option<u64>.Some(1), EmitHookHash: Option<str>.Some("H"), EmitNonce: Option<str>.Some("N"), EmitParentTxnID: Option<str>.Some("P") }
+    let emitted = EmittedTx { Account: Option<str>.Some("rA"), Amount: Option<str>.Some("5"), Destination: Option<str>.Some("rB"), EmitDetails: Option<EmitDetails>.Some(det.clone()), Fee: Option<str>.Some("20"), Sequence: Option<u64>.Some(0), SigningPubKey: Option<str>.Some("000000000000000000000000000000000000000000000000000000000000000000"), TransactionType: Option<str>.Some("Payment"), TxnSignature: Option<str>.None }
+    assert emission_shape(emitted) == ""
+    let signed = EmittedTx { Account: Option<str>.Some("rA"), Amount: Option<str>.Some("5"), Destination: Option<str>.Some("rB"), EmitDetails: Option<EmitDetails>.Some(det), Fee: Option<str>.Some("20"), Sequence: Option<u64>.Some(0), SigningPubKey: Option<str>.Some("ED00"), TransactionType: Option<str>.Some("Payment"), TxnSignature: Option<str>.Some("AB12") }
+    assert emission_shape(signed) == "signature_present"
+}
+
+test "a metadata block with no EmittedTxn entry renders a zero total" {
+    let text = "{\"result\":{\"hash\":\"ABC\",\"ledger_index\":7,\"validated\":true,\"meta\":{\"AffectedNodes\":[],\"TransactionResult\":\"tesSUCCESS\"}}}"
+    let resp = decode_tx(text)?
+    let (out, code) = render_meta(resp)
+    assert code == 0
+    assert out == "EMISSION_TOTAL parent=ABC emissions=0\nWITNESS node=https://xahau-test.net/ ledger_index=7 validated=true\n"
+}
+
+test "a node error renders in the node's own word" {
+    let text = "{\"result\":{\"error\":\"txnNotFound\"}}"
+    let resp = decode_tx(text)?
+    let (out, code) = render_meta(resp)
+    assert code == 1
+    assert out == "EMISSION_ERROR error=txnNotFound\n"
+}

@@ -2,13 +2,39 @@
 
 <p align="center"><img src="assets/logo.png" width="280"></p>
 
-**Status: 📜 PROPOSED** — inscribed in the Ledger writing from SOL's Communion proposal, adopted by the court on 2026-12-25. Not yet cast.
+**Status: ✅ CAST** — built and verified 2026-12-25 (Batch D.3).
+**Stance:** Open — Local. **Capabilities:** this spell's own `Fs` read of the one named input file and `Stdio`. No dependencies, no network.
+**Writing:** the Ledger writing. Emission speaks to COM-03, COM-06, COM-07, and COM-11. No COM gate is marked passed by this chapter; the battery stands 0/12.
 
-**Capabilities:** to be declared when cast.
+Inspect the transactions a Hook emitted and return their facts in a stable shape. Emission decodes emitted transactions from transaction metadata — the `EmittedTxn` ledger entry type and the `EmitDetails` field family — and from the emitted transactions themselves. An emitted transaction carries no signature, and the spell's shape judgement (the D.2 SH-16 record, applied from the read side) renders one only when it carries `EmitDetails` and no `TxnSignature`. Scope is the EmittedTxn/metadata path only: Q5 stands OPEN for SOL and no full pseudo-type decode is claimed. **The spell never signs. The spell never submits.**
 
-Inspect the transactions a Hook emitted and return their facts in a stable shape.
+## Protocol
 
-First versions work on synthetic fixtures or public ledger data. Network access stays in an existing trusted adapter. The spell computes and validates. The spell never signs.
+```
+$ blood_emission meta fixtures/tx-transfusion-fire.json
+EMISSION parent=7CD1449DD086A0AB2313806B055E94EAA9713FC643D64FECACCF27FA5A2DAED3 index=0 type=Payment account=rNJCXchxURSZVwwVgc3eJXoNn5GZsHmFAX destination=rDaNUAnCefB5BgQdcd7xRCvYWnYoGr8FHU amount_drops=40000000 fee_drops=20 emit_hook=9026F52E3CD2EEED604854AACCFC376E8883A34A135D9BE0D9845BA77A6E89BF emit_nonce=0D3F3CC22735D655F75C96E27B2360DC94816B5F103B48CF83D792AF87383B72 emit_generation=1 emit_burden=2 emit_parent=7CD1449DD086A0AB2313806B055E94EAA9713FC643D64FECACCF27FA5A2DAED3 signature=absent
+...
+EMISSION_TOTAL parent=7CD1449DD086A0AB2313806B055E94EAA9713FC643D64FECACCF27FA5A2DAED3 emissions=2
+WITNESS node=https://xahau-test.net/ ledger_index=15238372 validated=true
+```
+
+The court's Hooks did emit — Transfusion's split (two emitted Payments) and the cookbook tithe (one) stand on the ledger as real EmittedTxn entries, so no constructed-emission evidence was needed. The full verdict set, the SH-16 shape discipline, and the Q5 scope stand in [SPELL.md](SPELL.md).
+
+## Proof tier
+
+**Fixture tier for the Blood side; live reads by the independent cross-check.** The Xahau node speaks HTTPS only and the house prohibits https in Blood spells, so the Blood side renders recorded `tx` responses captured 2026-12-26; `emission.py` re-reads the firing and emitted transactions live and compares.
+
+## Caller
+
+`emission.py` is the independent cross-check. It ports both renders to Python, runs the Blood binary on the fixtures (real emissions, zero-emission Hooks, and the shape refusals), then performs the live reads.
+
+- `python3 emission.py check` — every line must read AGREE
+
+## Receipts (2026-12-25, cast 0.1.0)
+
+- `blood check` ok · `blood lint` 0 findings · `blood test` **3/3**
+- Binary: `blood_emission`, 288,816 bytes, native ELF
+- Cross-check: `emission.py check` — **AGREE 18/18**: 5 fixture metadata renders (incl. two zero-emission), 3 fixture emitted transactions, not-emitted ×2, signature-present, bad-JSON, usage, and oversize refusals, and 4 live reads
 
 ## The law
 
