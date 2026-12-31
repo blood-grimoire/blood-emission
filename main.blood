@@ -159,11 +159,11 @@ priv fn render_emission(parent: str, index: u64, tx: EmittedTx) -> str {
     let dest = tx.Destination ?? "none"
     let amount = tx.Amount ?? "none"
     let fee = tx.Fee ?? "none"
-    let hook = d.EmitHookHash ?? "none"
-    let nonce = d.EmitNonce ?? "none"
+    let hook = d.EmitHookHash.clone() ?? "none"
+    let nonce = d.EmitNonce.clone() ?? "none"
     let gen = d.EmitGeneration ?? 0
-    let burden = d.EmitBurden ?? "none"
-    let eparent = d.EmitParentTxnID ?? "none"
+    let burden = d.EmitBurden.clone() ?? "none"
+    let eparent = d.EmitParentTxnID.clone() ?? "none"
     "EMISSION parent=${parent} index=${index} type=${ttype} account=${account} destination=${dest} amount_drops=${amount} fee_drops=${fee} emit_hook=${hook} emit_nonce=${nonce} emit_generation=${gen} emit_burden=${burden} emit_parent=${eparent} signature=absent"
 }
 
@@ -228,7 +228,7 @@ pub fn render_meta(resp: TxResponse) -> (str, u8) {
 }
 
 pub fn render_tx(resp: TxResponse) -> (str, u8) {
-    let r = resp.result
+    let r = resp.result.clone()
     match r.error {
         Option.Some(e) => return ("EMISSION_ERROR error=${e}\n", 1),
         Option.None => {}
